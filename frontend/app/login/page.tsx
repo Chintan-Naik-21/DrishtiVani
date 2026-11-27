@@ -2,35 +2,80 @@
 
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
+import {
+  ENGINEERING_SUBJECTS,
+  loginUser,
+  quickSignIn,
+  registerUser,
+  type UserRole,
+} from "@/lib/auth";
 
 const emptySubscribe = () => () => {};
-const getRoleFromQuery = (): "teacher" | "student" => {
+const getRoleFromQuery = (): UserRole => {
   if (typeof window === "undefined") return "student";
   const selected = new URLSearchParams(window.location.search).get("role");
   return selected === "teacher" ? "teacher" : "student";
 };
-const getServerRole = (): "teacher" | "student" => "student";
+const getServerRole = (): UserRole => "student";
 
 export default function LoginPage() {
+  const router = useRouter();
   const initialRole = useSyncExternalStore(
     emptySubscribe,
     getRoleFromQuery,
     getServerRole,
   );
-  const [roleOverride, setRoleOverride] = useState<"teacher" | "student" | null>(
-    null,
-  );
+  const [roleOverride, setRoleOverride] = useState<UserRole | null>(null);
   const role = roleOverride ?? initialRole;
 
   const [isSignup, setIsSignup] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [showDemoChoices, setShowDemoChoices] = useState(false);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [subject, setSubject] = useState<string>(ENGINEERING_SUBJECTS[0]);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const iconSrc =
     role === "teacher"
       ? "/icons/meeting-presentation.svg"
       : "/icons/headphones-human.svg";
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (submitting) return;
+    setError(null);
+    setSubmitting(true);
+
+    try {
+      const session = isSignup
+        ? registerUser({ name, email, password, role, subject })
+        : loginUser({ email, password, role, subject });
+      router.push(session.role === "teacher" ? "/teacher" : "/student");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Authentication failed.");
+      setSubmitting(false);
+    }
+  }
+
+  function handleQuickDemo(targetRole: UserRole) {
+    quickSignIn(targetRole, subject);
+    router.push(targetRole === "teacher" ? "/teacher" : "/student");
+  }
+
+  function fillDemoCredentials() {
+    setIsSignup(false);
+    setError(null);
+    setEmail(
+      role === "teacher"
+        ? "teacher@drishtivani.edu"
+        : "student@drishtivani.edu",
+    );
+    setPassword("password123");
+  }
 
   return (
     <main className="flex min-h-screen items-center justify-center px-5 py-10">
@@ -40,7 +85,7 @@ export default function LoginPage() {
           <Link
             href="/choose-role"
             aria-label="Go back to role selection"
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-transparent transition-colors hover:border-[#d9d0c3] hover:bg-[#f2ece0]"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-transparent transition-colors hover:border-slate-200 hover:bg-slate-100"
           >
             <Image
               src="/icons/keyboard-arrow-return.svg"
@@ -51,7 +96,7 @@ export default function LoginPage() {
               draggable={false}
             />
           </Link>
-          <Link href="/" className="flex items-center gap-2 font-extrabold">
+          <Link href="/" className="flex items-center gap-2 font-extrabold text-slate-900">
             <Image
               src="/icons/book-bookmark.svg"
               alt=""
@@ -69,7 +114,7 @@ export default function LoginPage() {
         <div
           role="tablist"
           aria-label="Select role"
-          className="mt-6 grid grid-cols-2 rounded-full border border-[#d9d0c3] bg-[#f2ece0] p-1"
+          className="mt-6 grid grid-cols-2 rounded-full border border-slate-200 bg-slate-100 p-1"
         >
           {(["student", "teacher"] as const).map((r) => {
             const active = role === r;
@@ -79,11 +124,14 @@ export default function LoginPage() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setRoleOverride(r)}
-                className={`rounded-full py-2 text-sm font-bold capitalize transition-all duration-200 ${
+                onClick={() => {
+                  setRoleOverride(r);
+                  setError(null);
+                }}
+                className={`rounded-full py-2 text-sm font-semibold capitalize transition-all duration-200 ${
                   active
-                    ? "bg-[#fffcf6] text-[#211f1b] shadow-sm"
-                    : "text-[#3b362f] hover:text-[#211f1b]"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 {r}
@@ -104,58 +152,93 @@ export default function LoginPage() {
               draggable={false}
             />
           </div>
-          <h1 className="ink-heading text-3xl capitalize">{role}</h1>
-          <p className="text-base text-[#3b362f]">
-            {isSignup ? "Create your account" : "Welcome back"}
+          <h1 className="ink-heading text-3xl capitalize text-slate-900">
+            {role} {isSignup ? "Sign Up" : "Log In"}
+          </h1>
+          <p className="text-sm text-slate-600">
+            {isSignup
+              ? "Create your DrishtiVani portal account"
+              : "Sign in to access your engineering workspace"}
           </p>
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800"
+          >
+            {error}
+          </div>
+        )}
+
         {/* Form */}
-        <form
-          className="mt-7 space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            alert("Authentication will be connected next.");
-          }}
-        >
+        <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
           {isSignup && (
-            <label className="block text-sm font-semibold">
+            <label className="block text-sm font-semibold text-slate-800">
               Name
               <input
                 required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
                 autoComplete="name"
-                placeholder="Your name"
-                className="paper-input mt-2 w-full px-4 py-3"
+                placeholder={role === "teacher" ? "Prof. Sharma" : "Your name"}
+                className="paper-input mt-1.5 w-full px-4 py-3 text-sm"
               />
             </label>
           )}
 
-          <label className="block text-sm font-semibold">
+          {role === "teacher" && (
+            <label className="block text-sm font-semibold text-slate-800">
+              Engineering Subject
+              <select
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                className="paper-input mt-1.5 w-full px-3.5 py-3 text-sm"
+              >
+                {ENGINEERING_SUBJECTS.map((subj) => (
+                  <option key={subj} value={subj}>
+                    {subj}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <label className="block text-sm font-semibold text-slate-800">
             Email
             <input
               required
               type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               autoComplete="email"
-              placeholder="you@example.com"
-              className="paper-input mt-2 w-full px-4 py-3"
+              placeholder={
+                role === "teacher"
+                  ? "teacher@drishtivani.edu"
+                  : "student@drishtivani.edu"
+              }
+              className="paper-input mt-1.5 w-full px-4 py-3 text-sm"
             />
           </label>
 
-          <label className="block text-sm font-semibold">
+          <label className="block text-sm font-semibold text-slate-800">
             Password
-            <span className="paper-input mt-2 flex items-center">
+            <span className="paper-input mt-1.5 flex items-center">
               <input
                 required
                 minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
                 type={showPassword ? "text" : "password"}
                 autoComplete={isSignup ? "new-password" : "current-password"}
                 placeholder="••••••••"
-                className="min-w-0 flex-1 rounded-xl bg-transparent px-4 py-3 outline-none"
+                className="min-w-0 flex-1 rounded-xl bg-transparent px-4 py-3 text-sm outline-none"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-r-xl transition-colors hover:bg-[#f2ece0]"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-r-xl transition-colors hover:bg-slate-100"
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >
                 <Image
@@ -174,80 +257,70 @@ export default function LoginPage() {
             </span>
           </label>
 
-          <button type="submit" className="sketch-button mt-2 min-h-[50px] w-full">
-            <Image
-              src="/icons/login-rectangle.svg"
-              alt=""
-              width={20}
-              height={20}
-              aria-hidden="true"
-              draggable={false}
-            />
-            <span>{isSignup ? "Sign up" : "Log in"}</span>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="sketch-button mt-2 min-h-[48px] w-full"
+          >
+            <span>
+              {submitting
+                ? "Signing in..."
+                : isSignup
+                  ? "Create account & continue"
+                  : "Log in"}
+            </span>
           </button>
         </form>
 
-        {/* OR divider */}
-        <div className="my-5 flex items-center gap-3 text-sm text-[#3b362f]">
-          <span className="h-px flex-1 bg-[#d9d0c3]" />
-          OR
-          <span className="h-px flex-1 bg-[#d9d0c3]" />
-        </div>
-
-        <button
-          type="button"
-          onClick={() => alert("Google sign-in coming next.")}
-          className="sketch-button-secondary min-h-[48px] w-full text-sm"
-        >
-          Continue with Google
-        </button>
-
-        {/* Toggle signup/login */}
-        <p className="mt-6 text-center text-sm text-[#3b362f]">
-          {isSignup ? "Have an account?" : "New here?"}{" "}
-          <button
-            type="button"
-            onClick={() => setIsSignup(!isSignup)}
-            className="font-bold text-[#211f1b] underline underline-offset-4 transition-opacity hover:opacity-75"
-          >
-            {isSignup ? "Log in" : "Sign up"}
-          </button>
-        </p>
-
-        {/* Temporary Demo Access (no auth required) */}
-        <div className="mt-6 rounded-2xl border-2 border-dashed border-[#211f1b] bg-[#ffe08a]/35 p-4 text-center">
-          <p className="text-xs font-extrabold uppercase tracking-wider text-[#211f1b]">
-            Temporary Demo Access
-          </p>
-          <p className="mt-1 text-xs text-[#3b362f]">
-            Explore the frontend with local mock data — no email, password, or
-            backend login required.
-          </p>
-
-          {!showDemoChoices ? (
+        {/* Toggle signup/login & fill sample credentials */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <p>
+            {isSignup ? "Have an account?" : "New here?"}{" "}
             <button
               type="button"
-              onClick={() => setShowDemoChoices(true)}
-              className="sketch-button mt-3 min-h-[44px] w-full text-sm"
+              onClick={() => {
+                setIsSignup(!isSignup);
+                setError(null);
+              }}
+              className="font-bold text-blue-600 underline underline-offset-4 hover:text-blue-700"
             >
-              Enter Demo Mode
+              {isSignup ? "Log in" : "Sign up"}
             </button>
-          ) : (
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-              <Link
-                href="/teacher"
-                className="sketch-button min-h-[44px] px-3 py-2 text-xs"
-              >
-                Continue as Teacher
-              </Link>
-              <Link
-                href="/student"
-                className="sketch-button-secondary min-h-[44px] px-3 py-2 text-xs"
-              >
-                Continue as Student
-              </Link>
-            </div>
-          )}
+          </p>
+          <button
+            type="button"
+            onClick={fillDemoCredentials}
+            className="font-semibold text-slate-700 underline underline-offset-4 hover:text-blue-600"
+          >
+            Fill sample {role} login
+          </button>
+        </div>
+
+        {/* One-Click Quick Access */}
+        <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-center">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+            Instant Workspace Access
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Sample credentials: <code className="font-mono">{role}@drishtivani.edu</code> /{" "}
+            <code className="font-mono">password123</code>
+          </p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => handleQuickDemo("teacher")}
+              className="sketch-button min-h-[42px] px-3 py-2 text-xs"
+            >
+              Enter as Teacher
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickDemo("student")}
+              className="sketch-button-secondary min-h-[42px] px-3 py-2 text-xs"
+            >
+              Enter as Student
+            </button>
+          </div>
         </div>
       </section>
     </main>

@@ -16,6 +16,7 @@ import {
   resetDemoDocuments,
   updateBlockVerification,
 } from "@/lib/api-client";
+import { getCurrentSession } from "@/lib/auth";
 import { getSpeakableText } from "@/lib/speech";
 import type {
   BlockVerificationUpdate,
@@ -122,7 +123,12 @@ function ReviewConsoleInner() {
     update: BlockVerificationUpdate,
   ) {
     if (!currentDoc) return;
-    await updateBlockVerification(currentDoc.id, blockId, update);
+    const session = getCurrentSession();
+    await updateBlockVerification(currentDoc.id, blockId, {
+      ...update,
+      verifiedBy:
+        update.verifiedBy ?? session?.name ?? session?.email ?? "teacher_portal",
+    });
     const refreshed = await fetchDocumentById(currentDoc.id);
     setCurrentDoc(refreshed);
   }

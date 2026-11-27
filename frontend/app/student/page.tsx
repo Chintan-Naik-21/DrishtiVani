@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import DemoModeBanner from "@/components/DemoModeBanner";
 import { fetchDocumentById, fetchDocuments, isDemoMode } from "@/lib/api-client";
+import { getCurrentSession, logoutUser, type AuthSession } from "@/lib/auth";
 import { getOrderedReadableBlocks, speakBlockSequence } from "@/lib/speech";
 import type { DocumentRecord } from "@/types/document";
 
@@ -18,6 +20,8 @@ function getDocumentCategories(doc: DocumentRecord): string[] {
 }
 
 export default function StudentDashboard() {
+  const router = useRouter();
+  const [session, setSession] = useState<AuthSession | null>(null);
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +97,7 @@ export default function StudentDashboard() {
     fetchDocuments()
       .then((docs) => {
         if (!active) return;
+        setSession(getCurrentSession());
         const visible = isDemoMode()
           ? docs
           : docs.filter((d) => d.processingStatus === "published");
@@ -162,6 +167,25 @@ export default function StudentDashboard() {
             >
               Switch role
             </Link>
+            {session ? (
+              <button
+                type="button"
+                onClick={() => {
+                  logoutUser();
+                  router.push("/login?role=student");
+                }}
+                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[#d9d0c3] bg-[#fffcf6] px-4 py-2 text-sm font-semibold text-[#211f1b] transition-colors hover:border-[#211f1b] hover:bg-[#f2ece0]"
+              >
+                Sign out
+              </button>
+            ) : (
+              <Link
+                href="/login?role=student"
+                className="inline-flex min-h-[44px] items-center rounded-full border border-[#d9d0c3] bg-[#fffcf6] px-4 py-2 text-sm font-semibold text-[#211f1b] transition-colors hover:border-[#211f1b] hover:bg-[#f2ece0]"
+              >
+                Sign in
+              </Link>
+            )}
           </div>
         </header>
 
@@ -182,7 +206,9 @@ export default function StudentDashboard() {
             />
           </div>
           <div>
-            <h1 className="ink-heading text-4xl">Hi, Student!</h1>
+            <h1 className="ink-heading text-4xl">
+              Hi, {session?.name || "Student"}!
+            </h1>
             <p className="mt-1.5 text-base text-[#3b362f]">
               Search or pick a published study material to listen and navigate
               with your keyboard.

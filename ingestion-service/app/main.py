@@ -5,11 +5,9 @@ Provides health checks, document ingestion, layout parsing, and block verificati
 
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Response, status
-from fastapi.middleware.cors import CORSMiddleware
-
 from pathlib import Path
-from fastapi import FastAPI, Response, status
+import httpx
+from fastapi import FastAPI, File, HTTPException, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -90,7 +88,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -191,3 +189,40 @@ def health_check(response: Response):
         database=db_status,
         storage=storage_status,
     )
+
+
+@app.post(
+    "/diagrams/process",
+    summary="Proxy diagram analysis request to the Diagram Engine microservice",
+    tags=["Diagrams"],
+)
+async def proxy_process_diagram(file: UploadFile = File(...)):
+    """Forward an uploaded diagram crop image to the configured Diagram Engine."""
+    settings = get_settings()
+    diag_base = settings.DIAGRAM_ENGINE_URL.strip().rstrip("/")
+    if not diag_base.startswith(("http://", "https://")):
+        diag_base = f"http://{diag_base}"
+
+    content = await file.read()
+    filename = file.filename or "diagram_crop.png"
+    content_type = file.content_type or "image/png"
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                f"{diag_base}/process-diagram",
+                files={"file": (filename, content, content_type)},
+            )
+    except httpx.RequestError as exc:
+        logger.warning("Diagram Engine proxy request failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Diagram Engine unavailable at {diag_base}: {exc}",
+        ) from exc
+
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=resp.status_code,
+            detail=f"Diagram Engine error ({resp.status_code}): {resp.text}",
+        )
+    return resp.json()

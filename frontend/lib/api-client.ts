@@ -17,23 +17,44 @@ import type {
 
 const DEMO_STORAGE_KEY = "drishtivani_demo_documents_v1";
 
-export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
-).replace(/\/+$/, "");
+function normalizeServiceUrl(rawUrl: string | undefined, fallback: string): string {
+  const trimmed = rawUrl?.trim();
+  const value = trimmed ? trimmed : fallback;
+  const withScheme =
+    value.startsWith("http://") || value.startsWith("https://")
+      ? value
+      : value.startsWith("localhost") || value.startsWith("127.0.0.1")
+        ? `http://${value}`
+        : `https://${value}`;
+  return withScheme.replace(/\/+$/, "");
+}
 
-export const DIAGRAM_API_URL = (
-  process.env.NEXT_PUBLIC_DIAGRAM_API_URL ?? "http://localhost:8001"
-).replace(/\/+$/, "");
+export const API_BASE_URL = normalizeServiceUrl(
+  process.env.NEXT_PUBLIC_API_URL,
+  "http://localhost:8000",
+);
 
-export const TRANSCRIPTION_API_URL = (
-  process.env.NEXT_PUBLIC_TRANSCRIPTION_API_URL ?? "http://localhost:8002"
-).replace(/\/+$/, "");
+export const DIAGRAM_API_URL = normalizeServiceUrl(
+  process.env.NEXT_PUBLIC_DIAGRAM_API_URL,
+  "http://localhost:8001",
+);
+
+export const TRANSCRIPTION_API_URL = normalizeServiceUrl(
+  process.env.NEXT_PUBLIC_TRANSCRIPTION_API_URL,
+  "http://localhost:8002",
+);
 
 export function isDemoMode(): boolean {
-  if (process.env.NEXT_PUBLIC_DEMO_MODE === "false" && API_BASE_URL) {
-    return false;
+  const explicitDemo = process.env.NEXT_PUBLIC_DEMO_MODE?.trim().toLowerCase();
+  if (explicitDemo === "true") {
+    return true;
   }
-  return true;
+  if (explicitDemo === "false") {
+    return Boolean(API_BASE_URL);
+  }
+  // In production, setting NEXT_PUBLIC_API_URL automatically disables Demo Mode
+  // even if NEXT_PUBLIC_DEMO_MODE was not explicitly configured.
+  return !process.env.NEXT_PUBLIC_API_URL?.trim();
 }
 
 export function resolveBackendUrl(url?: string | null): string | undefined {
@@ -552,15 +573,28 @@ export async function analyzeDiagramCrop(cropUrl: string): Promise<{
     throw new Error(`Could not fetch diagram crop (${imgRes.status})`);
   }
   const blob = await imgRes.blob();
-  const formData = new FormData();
-  formData.append("file", blob, "diagram_crop.png");
+  const buildForm = () => {
+    const fd = new FormData();
+    fd.append("file", blob, "diagram_crop.png");
+    return fd;
+  };
 
-  const res = await fetch(`${DIAGRAM_API_URL}/process-diagram`, {
+  const hasExplicitDiagramUrl = Boolean(
+    process.env.NEXT_PUBLIC_DIAGRAM_API_URL?.trim(),
+  );
+  const endpoint = hasExplicitDiagramUrl
+    ? `${DIAGRAM_API_URL}/process-diagram`
+    : `${API_BASE_URL}/diagrams/process`;
+
+  const res = await fetch(endpoint, {
     method: "POST",
-    body: formData,
+    body: buildForm(),
   });
   if (!res.ok) {
-    throw new Error(`Diagram Engine error (${res.status})`);
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(
+      errBody.detail || `Diagram Engine error (${res.status})`,
+    );
   }
   const data = await res.json();
   return {

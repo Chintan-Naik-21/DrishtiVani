@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import DemoModeBanner from "@/components/DemoModeBanner";
 import DocumentQueueList from "@/components/teacher/DocumentQueueList";
@@ -16,9 +17,12 @@ import {
   resetDemoDocuments,
   uploadDocument,
 } from "@/lib/api-client";
+import { getCurrentSession, logoutUser, type AuthSession } from "@/lib/auth";
 import type { DocumentRecord } from "@/types/document";
 
 export default function TeacherDashboard() {
+  const router = useRouter();
+  const [session, setSession] = useState<AuthSession | null>(null);
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -59,6 +63,7 @@ export default function TeacherDashboard() {
     Promise.all([checkBackendHealth(), fetchDocuments()])
       .then(([health, docs]) => {
         if (!active) return;
+        setSession(getCurrentSession());
         setBackendStatus(
           isDemoMode()
             ? "demo"
@@ -174,6 +179,25 @@ export default function TeacherDashboard() {
             >
               Switch role
             </Link>
+            {session ? (
+              <button
+                type="button"
+                onClick={() => {
+                  logoutUser();
+                  router.push("/login?role=teacher");
+                }}
+                className="inline-flex min-h-[42px] cursor-pointer items-center rounded-full border border-[#d9d0c3] bg-[#fffcf6] px-4 py-1.5 font-semibold text-[#211f1b] transition-colors hover:border-[#211f1b] hover:bg-[#f2ece0]"
+              >
+                Sign out
+              </button>
+            ) : (
+              <Link
+                href="/login?role=teacher"
+                className="inline-flex min-h-[42px] items-center rounded-full border border-[#d9d0c3] bg-[#fffcf6] px-4 py-1.5 font-semibold text-[#211f1b] transition-colors hover:border-[#211f1b] hover:bg-[#f2ece0]"
+              >
+                Sign in
+              </Link>
+            )}
           </div>
         </header>
 
@@ -194,7 +218,16 @@ export default function TeacherDashboard() {
             />
           </div>
           <div>
-            <h1 className="ink-heading text-4xl">Hello, Teacher!</h1>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="ink-heading text-4xl">
+                Hello, {session?.name || "Teacher"}!
+              </h1>
+              {session?.subject && (
+                <span className="inline-flex items-center rounded-full border border-[#c8dcf4] bg-[#eef5ff] px-3 py-1 text-xs font-semibold text-[#184c96]">
+                  {session.subject}
+                </span>
+              )}
+            </div>
             <p className="mt-1.5 text-base text-[#3b362f]">
               Upload PDFs, monitor processing status, and review flagged blocks
               before publishing to students.
