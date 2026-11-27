@@ -74,9 +74,146 @@ export interface SequenceCallbacks {
   onError?: () => void;
 }
 
+const MAX_UTTERANCE_CHARS = 175;
+const activeUtterances = new Set<SpeechSynthesisUtterance>();
+
+/**
+ * Splits long text into natural sentence/clause chunks <= MAX_UTTERANCE_CHARS
+ * so Chromium/Edge/Web Speech APIs never hit silent ~15s / ~200-char cutoffs.
+ */
+export function splitSpeechChunks(
+  text: string,
+  maxChars = MAX_UTTERANCE_CHARS,
+): string[] {
+  const cleaned = text.replace(/\s+/g, " ").trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= maxChars) return [cleaned];
+
+  const sentences = cleaned
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  let current = "";
+
+  const pushPiece = (piece: string) => {
+    if (!current) {
+      current = piece;
+    } else if (current.length + 1 + piece.length <= maxChars) {
+      current = `${current} ${piece}`;
+    } else {
+      chunks.push(current);
+      current = piece;
+    }
+  };
+
+  for (const sentence of sentences.length > 0 ? sentences : [cleaned]) {
+    if (sentence.length <= maxChars) {
+      pushPiece(sentence);
+      continue;
+    }
+
+    // Split overly long sentences by comma/semicolon/pipe, then by words
+    const clauses = sentence
+      .split(/(?<=[,;|:])\s+/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+
+    for (const clause of clauses.length > 0 ? clauses : [sentence]) {
+      if (clause.length <= maxChars) {
+        pushPiece(clause);
+        continue;
+      }
+      for (const word of clause.split(/\s+/)) {
+        if (!word) continue;
+        if (word.length > maxChars) {
+          if (current) {
+            chunks.push(current);
+            current = "";
+          }
+          for (let i = 0; i < word.length; i += maxChars) {
+            chunks.push(word.slice(i, i + maxChars));
+          }
+        } else {
+          pushPiece(word);
+        }
+      }
+    }
+  }
+
+  if (current) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+function isIgnorableSpeechError(errorCode?: string): boolean {
+  return errorCode === "canceled" || errorCode === "interrupted";
+}
+
+function speakChunks(
+  chunks: string[],
+  onDone: () => void,
+  onFatalError: () => void,
+  isCancelled: () => boolean,
+): void {
+  const synth = window.speechSynthesis;
+  let chunkIdx = 0;
+  let errorCount = 0;
+
+  const nextChunk = () => {
+    if (isCancelled()) return;
+    if (chunkIdx >= chunks.length) {
+      onDone();
+      return;
+    }
+
+    const chunk = chunks[chunkIdx++];
+    const utterance = new SpeechSynthesisUtterance(chunk);
+    utterance.rate = 0.96;
+    activeUtterances.add(utterance);
+
+    let settled = false;
+    const cleanup = () => {
+      activeUtterances.delete(utterance);
+      utterance.onend = null;
+      utterance.onerror = null;
+    };
+
+    utterance.onend = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (!isCancelled()) {
+        nextChunk();
+      }
+    };
+
+    utterance.onerror = (event) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (isCancelled() || isIgnorableSpeechError(event.error)) {
+        return;
+      }
+      errorCount += 1;
+      if (errorCount >= 3 && chunkIdx === 1) {
+        onFatalError();
+        return;
+      }
+      nextChunk();
+    };
+
+    synth.speak(utterance);
+  };
+
+  nextChunk();
+}
+
 /**
  * Speaks an ordered list of blocks continuously as one full document audio stream.
- * Uses chained utterances to avoid browser Web Speech length cutoffs.
+ * Splits each block into bounded chunks and retains utterances against GC.
  * Returns a cancel function.
  */
 export function speakBlockSequence(
@@ -98,42 +235,85 @@ export function speakBlockSequence(
   }
 
   let cancelled = false;
+  let startTimer: number | null = null;
+  let keepAliveTimer: number | null = null;
+
+  const stopTimers = () => {
+    if (startTimer !== null) {
+      window.clearTimeout(startTimer);
+      startTimer = null;
+    }
+    if (keepAliveTimer !== null) {
+      window.clearInterval(keepAliveTimer);
+      keepAliveTimer = null;
+    }
+  };
+
+  // Chromium pauses speech synthesis after ~15s unless nudged periodically
+  keepAliveTimer = window.setInterval(() => {
+    if (!cancelled && synth.speaking && !synth.paused) {
+      synth.pause();
+      synth.resume();
+    }
+  }, 10000);
 
   const speakAt = (idx: number) => {
     if (cancelled) return;
     if (idx >= blocks.length) {
+      stopTimers();
       callbacks?.onComplete?.();
       return;
     }
 
     const blk = blocks[idx];
-    const text = getSpeakableText(blk).trim();
-    if (!text) {
+    const chunks = splitSpeechChunks(getSpeakableText(blk));
+    if (chunks.length === 0) {
       speakAt(idx + 1);
       return;
     }
 
     callbacks?.onBlockStart?.(idx, blk);
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.96;
-    utterance.onend = () => {
-      if (!cancelled) {
-        speakAt(idx + 1);
-      }
-    };
-    utterance.onerror = () => {
-      if (!cancelled) {
-        cancelled = true;
-        callbacks?.onError?.();
-      }
-    };
-    synth.speak(utterance);
+    speakChunks(
+      chunks,
+      () => {
+        if (!cancelled) {
+          speakAt(idx + 1);
+        }
+      },
+      () => {
+        if (!cancelled) {
+          cancelled = true;
+          stopTimers();
+          callbacks?.onError?.();
+        }
+      },
+      () => cancelled,
+    );
   };
 
-  speakAt(startIndex);
+  // Brief settle delay prevents Chromium from dropping the utterance right after cancel()
+  startTimer = window.setTimeout(() => {
+    startTimer = null;
+    if (!cancelled) {
+      speakAt(startIndex);
+    }
+  }, 50);
 
   return () => {
     cancelled = true;
+    stopTimers();
+    activeUtterances.clear();
     synth.cancel();
   };
+}
+
+/** Speaks a single block reliably using the chunked player. */
+export function speakSingleBlock(
+  block: ExtractedBlock,
+  callbacks?: { onComplete?: () => void; onError?: () => void },
+): () => void {
+  return speakBlockSequence([block], 0, {
+    onComplete: callbacks?.onComplete,
+    onError: callbacks?.onError,
+  });
 }

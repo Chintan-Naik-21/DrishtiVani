@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { buildBrfFallbackContent } from "@/lib/api-client";
 import {
   getOrderedReadableBlocks,
-  getSpeakableText,
   speakBlockSequence,
+  speakSingleBlock,
 } from "@/lib/speech";
 import type { DocumentRecord, ExtractedBlock } from "@/types/document";
 
@@ -104,11 +104,17 @@ export default function AccessibleDocumentReader({
     if (wasThis) {
       return;
     }
-    const utterance = new SpeechSynthesisUtterance(getSpeakableText(block));
-    utterance.onend = () => setSpeakingId(null);
-    utterance.onerror = () => setSpeakingId(null);
     setSpeakingId(block.id);
-    window.speechSynthesis.speak(utterance);
+    cancelSequenceRef.current = speakSingleBlock(block, {
+      onComplete: () => {
+        setSpeakingId(null);
+        cancelSequenceRef.current = null;
+      },
+      onError: () => {
+        setSpeakingId(null);
+        cancelSequenceRef.current = null;
+      },
+    });
   }
 
   function handleContainerKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {

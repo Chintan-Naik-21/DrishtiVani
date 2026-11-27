@@ -445,6 +445,7 @@ class LayoutService:
             items: List[Dict[str, Any]] = []
             table_rects: List[Any] = []
             diagram_rects: List[Any] = []
+            page_area = max(float(rect.width * rect.height), 1.0)
 
             # 1. Tables via PyMuPDF find_tables()
             try:
@@ -454,13 +455,23 @@ class LayoutService:
                     if not raw_grid:
                         continue
                     px_bbox = to_px(tab.bbox)
+                    tab_rows = getattr(tab, "rows", None) or []
                     rows_payload = []
                     row_lines = []
                     for r_idx, row in enumerate(raw_grid):
                         cells = []
                         row_strs = []
+                        row_obj = tab_rows[r_idx] if r_idx < len(tab_rows) else None
+                        cell_boxes = getattr(row_obj, "cells", None) or []
                         for c_idx, cell_val in enumerate(row):
-                            clean_cell = " ".join((cell_val or "").split())
+                            clean_cell = ""
+                            if c_idx < len(cell_boxes) and cell_boxes[c_idx] is not None:
+                                c_box = cell_boxes[c_idx]
+                                clean_cell = " ".join(
+                                    page.get_text("text", clip=pymupdf.Rect(c_box)).split()
+                                )
+                            if not clean_cell:
+                                clean_cell = " ".join((cell_val or "").split())
                             row_strs.append(clean_cell)
                             cells.append({
                                 "row": r_idx,
@@ -532,6 +543,9 @@ class LayoutService:
                     i_rect = pymupdf.Rect(img_info["bbox"])
                     if i_rect.width < 50 or i_rect.height < 50:
                         continue
+                    # Skip full-page background/watermark images so page text is never masked
+                    if i_rect.get_area() >= page_area * 0.65:
+                        continue
                     if overlaps_any(i_rect, table_rects) or overlaps_any(i_rect, diagram_rects):
                         continue
                     diagram_rects.append(i_rect)
@@ -567,8 +581,6 @@ class LayoutService:
                 center = pymupdf.Point((bx0 + bx1) / 2.0, (by0 + by1) / 2.0)
                 if any(r.contains(center) for r in table_rects):
                     continue
-                if any(r.contains(center) for r in diagram_rects):
-                    continue
 
                 spans = [
                     s
@@ -581,6 +593,8 @@ class LayoutService:
 
                 clean_text = " ".join(" ".join(s["text"].split()) for s in spans).strip()
                 if not clean_text:
+                    continue
+                if len(clean_text.split()) <= 3 and any(r.contains(center) for r in diagram_rects):
                     continue
 
                 max_size = max(float(s["size"]) for s in spans)

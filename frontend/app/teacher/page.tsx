@@ -96,9 +96,14 @@ export default function TeacherDashboard() {
 
     if (!isDemoMode() && status !== "parsed" && status !== "failed") {
       setUploadProgress("Uploaded (HTTP 202). Polling processing status...");
-      for (let attempt = 0; attempt < 45; attempt++) {
-        await new Promise((r) => setTimeout(r, 1000));
+      for (let attempt = 0; attempt < 90; attempt++) {
+        await new Promise((r) => setTimeout(r, 2000));
         const st = await fetchDocumentStatus(documentId);
+        if (st.page_count > 0 && st.status === "processing") {
+          setUploadProgress(
+            `Processing ${st.page_count} page(s) in background...`,
+          );
+        }
         if (st.status === "parsed") {
           setUploadProgress(
             `Parsed ${st.page_count} page(s) successfully.`,
