@@ -317,3 +317,74 @@ export function speakSingleBlock(
     onError: callbacks?.onError,
   });
 }
+
+/** Speaks plain text reliably using the chunked Web Speech player. */
+export function speakText(
+  text: string,
+  callbacks?: { onComplete?: () => void; onError?: () => void },
+): () => void {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    callbacks?.onError?.();
+    return () => {};
+  }
+
+  const chunks = splitSpeechChunks(text);
+  if (chunks.length === 0) {
+    callbacks?.onComplete?.();
+    return () => {};
+  }
+
+  const synth = window.speechSynthesis;
+  synth.cancel();
+
+  let cancelled = false;
+  let startTimer: number | null = null;
+  let keepAliveTimer: number | null = null;
+
+  const stopTimers = () => {
+    if (startTimer !== null) {
+      window.clearTimeout(startTimer);
+      startTimer = null;
+    }
+    if (keepAliveTimer !== null) {
+      window.clearInterval(keepAliveTimer);
+      keepAliveTimer = null;
+    }
+  };
+
+  keepAliveTimer = window.setInterval(() => {
+    if (!cancelled && synth.speaking && !synth.paused) {
+      synth.pause();
+      synth.resume();
+    }
+  }, 10000);
+
+  startTimer = window.setTimeout(() => {
+    startTimer = null;
+    if (cancelled) return;
+    speakChunks(
+      chunks,
+      () => {
+        if (!cancelled) {
+          stopTimers();
+          callbacks?.onComplete?.();
+        }
+      },
+      () => {
+        if (!cancelled) {
+          cancelled = true;
+          stopTimers();
+          callbacks?.onError?.();
+        }
+      },
+      () => cancelled,
+    );
+  }, 50);
+
+  return () => {
+    cancelled = true;
+    stopTimers();
+    activeUtterances.clear();
+    synth.cancel();
+  };
+}
